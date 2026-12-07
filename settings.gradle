@@ -2,3 +2,13 @@ include 'api', 'app', 'services'
 
 rootProject.name='jd-gui'
 
+// JD-Core is the decompiler engine embedded by JD-GUI.
+//
+// When the JD-Core sources are checked out next to this project ("../jd-core"), they are
+// built together with JD-GUI (composite build): the local, patched engine is then used
+// instead of the last published JAR (1.1.3, published in 2020 on the now defunct jcenter).
+// Without that checkout, JD-GUI falls back on the published 1.1.3 artifact.
+def jdCoreDir = new File(settingsDir.parentFile, 'jd-core')
+if (new File(jdCoreDir, 'settings.gradle').isFile()) {
+    includeBuild(jdCoreDir)
+}

@@ -10,6 +10,7 @@ package org.jd.gui.service.type;
 import org.jd.gui.api.API;
 import org.jd.gui.api.model.Container;
 import org.jd.gui.api.model.Type;
+import org.jd.gui.util.classfile.ClassFileMetadata;
 import org.jd.gui.util.exception.ExceptionUtil;
 import org.objectweb.asm.*;
 
@@ -138,12 +139,19 @@ public class ClassFileTypeFactoryProvider extends AbstractTypeFactoryProvider {
         protected JavaType(Container.Entry entry, ClassReader classReader, final int outerAccess) {
             this.entry = entry;
 
-            ClassVisitor classAndInnerClassesVisitor = new ClassVisitor(Opcodes.ASM7) {
+            ClassVisitor classAndInnerClassesVisitor = new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
                     JavaType.this.access = (outerAccess == -1) ? access : outerAccess;
                     JavaType.this.name = name;
-                    JavaType.this.superName = ((access & Opcodes.ACC_INTERFACE) != 0) && "java/lang/Object".equals(superName) ? null : superName;
+
+                    if (ClassFileMetadata.RECORD_SUPER_NAME.equals(superName)) {
+                        // Records don't extend a Java source visible type
+                        superName = null;
+                    } else if (((access & Opcodes.ACC_INTERFACE) != 0) && "java/lang/Object".equals(superName)) {
+                        superName = null;
+                    }
+                    JavaType.this.superName = superName;
                 }
 
                 @Override
@@ -194,7 +202,7 @@ public class ClassFileTypeFactoryProvider extends AbstractTypeFactoryProvider {
                 displayTypeName = displayTypeName.substring(lastPackageSeparatorIndex+1);
             }
 
-            ClassVisitor fieldsAndMethodsVisitor = new ClassVisitor(Opcodes.ASM7) {
+            ClassVisitor fieldsAndMethodsVisitor = new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
                     if ((access & (Opcodes.ACC_SYNTHETIC|Opcodes.ACC_ENUM)) == 0) {
@@ -300,7 +308,7 @@ public class ClassFileTypeFactoryProvider extends AbstractTypeFactoryProvider {
         protected String innerName;
 
         public InnerClassVisitor(String name) {
-            super(Opcodes.ASM7);
+            super(Opcodes.ASM9);
             this.name = name;
         }
 

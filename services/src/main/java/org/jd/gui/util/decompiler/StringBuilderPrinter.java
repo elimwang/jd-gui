@@ -22,8 +22,12 @@ public class StringBuilderPrinter implements Printer {
     protected int minorVersion = 0;
     protected int indentationCount;
 
+    /** Comment block added on top of the decompiled source, or {@code null} */
+    protected String header;
+
     public void setUnicodeEscape(boolean unicodeEscape) { this.unicodeEscape = unicodeEscape; }
     public void setRealignmentLineNumber(boolean realignmentLineNumber) { this.realignmentLineNumber = realignmentLineNumber; }
+    public void setHeader(String header) { this.header = header; }
 
     public int getMajorVersion() { return majorVersion; }
     public int getMinorVersion() { return minorVersion; }

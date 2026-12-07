@@ -14,7 +14,9 @@
 }
 
 -dontwarn com.apple.eawt.**
--keepattributes Signature
+# Signature: generic signatures of the API. InnerClasses/EnclosingMethod: keep the nested types
+# (org.jd.gui.api.model.Container.Entry, ...) usable from source code compiled against this JAR
+-keepattributes Signature,InnerClasses,EnclosingMethod
 
 -keep public interface org.jd.gui.api.** {*;}
 -keep public interface org.jd.gui.spi.** {*;}

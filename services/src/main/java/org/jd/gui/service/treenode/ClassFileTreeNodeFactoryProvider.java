@@ -11,6 +11,7 @@ import org.jd.gui.api.API;
 import org.jd.gui.api.feature.ContainerEntryGettable;
 import org.jd.gui.api.feature.UriGettable;
 import org.jd.gui.api.model.Container;
+import org.jd.gui.util.classfile.ClassFileVersions;
 import org.jd.gui.util.exception.ExceptionUtil;
 import org.jd.gui.view.component.DynamicPage;
 import org.jd.gui.view.data.TreeNodeBean;
@@ -75,12 +76,7 @@ public class ClassFileTreeNodeFactoryProvider extends AbstractTypeFileTreeNodeFa
                 int minorVersion = readUnsignedShort(is);
                 int majorVersion = readUnsignedShort(is);
 
-                if (majorVersion >= 49) {
-                    tip.append(majorVersion - (49-5));
-                } else if (majorVersion >= 45) {
-                    tip.append("1.");
-                    tip.append(majorVersion - (45-1));
-                }
+                tip.append(ClassFileVersions.toJavaVersion(majorVersion));
                 tip.append(" (");
                 tip.append(majorVersion);
                 tip.append('.');

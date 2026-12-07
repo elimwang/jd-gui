@@ -68,6 +68,19 @@ public class MainController implements API {
     protected AboutController aboutController;
     protected SourceLoaderService sourceLoaderService;
 
+    /**
+     * The source loaders are initialized in background, after the window is shown, but a file
+     * passed on the command line is opened as soon as the window is shown: resolve the service
+     * lazily instead of throwing a {@link NullPointerException}.
+     */
+    protected SourceLoaderService getSourceLoaderService() {
+        if (sourceLoaderService == null) {
+            sourceLoaderService = SourceLoaderService.getInstance();
+        }
+
+        return sourceLoaderService;
+    }
+
     protected History history = new History();
     protected JComponent currentPage = null;
     protected ScheduledExecutorService executor = Executors.newScheduledThreadPool(2);
@@ -684,13 +697,13 @@ public class MainController implements API {
 
     @Override
     public String getSource(Container.Entry entry) {
-        return sourceLoaderService.getSource(this, entry);
+        return getSourceLoaderService().getSource(this, entry);
     }
 
     @Override
     public void loadSource(Container.Entry entry, LoadSourceListener listener) {
         executor.execute(() -> {
-            String source = sourceLoaderService.loadSource(this, entry);
+            String source = getSourceLoaderService().loadSource(this, entry);
 
             if ((source != null) && !source.isEmpty()) {
                 listener.sourceLoaded(source);
@@ -700,6 +713,6 @@ public class MainController implements API {
 
     @Override
     public File loadSourceFile(Container.Entry entry) {
-        return sourceLoaderService.getSourceFile(this, entry);
+        return getSourceLoaderService().getSourceFile(this, entry);
     }
 }

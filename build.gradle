@@ -1,45 +1,69 @@
 buildscript {
     repositories {
-        jcenter()
-        maven {
-            url "https://plugins.gradle.org/m2/"
-        }
+        mavenCentral()
+        gradlePluginPortal()
+        // jd-core was only published on jcenter (shut down in 2022), this mirror still serves it
+        maven { url 'https://maven.aliyun.com/repository/public' }
     }
     dependencies {
-        classpath 'com.netflix.nebula:gradle-ospackage-plugin:9.0.0'    // RPM & DEB support
-        classpath 'edu.sc.seis.launch4j:launch4j:2.5.1'
-        classpath 'net.sf.proguard:proguard-gradle:6.2.2'
+        classpath 'com.netflix.nebula:gradle-ospackage-plugin:12.3.0'    // RPM & DEB support
+        classpath 'edu.sc.seis.launch4j:launch4j:3.0.7'
+        classpath 'com.guardsquare:proguard-gradle:7.7.0'
     }
 }
 
 apply plugin: 'java'
 apply plugin: 'distribution'
 apply plugin: 'edu.sc.seis.launch4j'
-apply plugin: 'nebula.ospackage'
 
 // Common configuration //
-rootProject.version='1.6.7'
-rootProject.ext.set('jdCoreVersion', '1.1.3')
-targetCompatibility = '1.8'
+rootProject.version='1.6.8.0'
+// JD-Core 1.1.4 is built from the local ../jd-core checkout when available (see settings.gradle),
+// else the last published release (1.1.3) is downloaded from the mirror below.
+rootProject.ext.set('jdCoreVersion', new File('../jd-core/settings.gradle').isFile() ? '1.1.4' : '1.1.3')
+// Bytecode level of JD-GUI itself. It is Java 8 so that the decompiler runs on the oldest
+// supported runtime, while being able to decompile class files up to Java 25 (class file major
+// version 69, see ClassFileVersions).
+rootProject.ext.set('javaVersion', 8)
+// Version expected by launch4j, which compares it with the output of 'java -version'
+// ('1.8.0_144'): Java 8 is '1.8.0' and not '8', which would be greater than '1.8.0'
+rootProject.ext.set('jreMinVersion',
+        (rootProject.ext.javaVersion == 8) ? '1.8.0' : String.valueOf(rootProject.ext.javaVersion))
+// Kept at the project level too: the launch4j plugin derives the minimum JRE of the Windows
+// wrapper from it when 'jreMinVersion' is not set, and would otherwise fall back to the JDK
+// which builds JD-GUI (the wrapper would then refuse to start on any older runtime).
+sourceCompatibility = targetCompatibility = rootProject.ext.javaVersion
+
+def osName = System.getProperty('os.name').toLowerCase()
+def linuxPackaging = osName.contains('linux')
+
+// DEB/RPM packaging requires dpkg/rpmbuild, only enable it on Linux hosts
+if (linuxPackaging) {
+    apply plugin: 'nebula.ospackage'
+}
 
 allprojects {
     apply plugin: 'eclipse'
     apply plugin: 'idea'
 
-    tasks.withType(JavaCompile) {
-        sourceCompatibility = targetCompatibility = '1.8'
+    tasks.withType(JavaCompile).configureEach {
+        sourceCompatibility = rootProject.ext.javaVersion
+        targetCompatibility = rootProject.ext.javaVersion
+        options.release = rootProject.ext.javaVersion
         options.compilerArgs << '-Xlint:deprecation'
         options.compilerArgs << '-Xlint:unchecked'
         options.encoding = 'UTF-8'
     }
 
-    repositories {
-        jcenter()
+    tasks.withType(Test).configureEach {
+        useJUnit()
+        systemProperty 'java.awt.headless', 'true'
     }
 
-    configurations {
-        provided
-        compile.extendsFrom provided
+    repositories {
+        mavenCentral()
+        // org.jd:jd-core was only published on jcenter (shut down in 2022), this mirror still serves it
+        maven { url 'https://maven.aliyun.com/repository/public' }
     }
 }
 
@@ -55,8 +79,11 @@ subprojects.each { subproject ->
     evaluationDependsOn(subproject.path)
 }
 
-jar {
-    dependsOn subprojects.tasks['jar']
+// Path of the obfuscated/optimized JAR shared by ProGuard, Launch4j and the distributions
+def minJar = layout.buildDirectory.file("libs/${project.name}-${project.version}-min.jar")
+
+tasks.named('jar') {
+    dependsOn subprojects.collect { it.tasks.named('jar') }
 
     // Add SPI directory
     def tmpSpiDir = file('build/tmp/spi')
@@ -66,12 +93,12 @@ jar {
     subprojects.each { subproject ->
         from subproject.sourceSets.main.output.classesDirs
         from subproject.sourceSets.main.output.resourcesDir
-        deps += subproject.configurations.runtime - subproject.configurations.provided
+        deps += subproject.configurations.runtimeClasspath
     }
-    subprojects.each { subproject ->
-        deps -= subproject.jar.archivePath
-    }
-    deps = deps.unique().collect { it.isDirectory() ? it : zipTree(it) }
+    // Sub-project JARs are redundant: their classes are already added above
+    def subprojectJars = subprojects.collect { it.tasks.named('jar').get().archiveFile.get().asFile }
+    deps = deps.unique().findAll { !subprojectJars.contains(it) }
+    deps = deps.collect { it.isDirectory() ? it : zipTree(it) }
     from deps
 
     manifest {
@@ -80,10 +107,13 @@ jar {
                 'JD-GUI-Version': project.version,
                 'JD-Core-Version': project.jdCoreVersion
     }
+    // 'module-info.class' is a Java 9 class file (multi-release JARs and ASM ship one): it is
+    // useless on the class path and would be the only class file newer than Java 8 in the JAR
+    exclude 'module-info.class', 'META-INF/versions/**'
     exclude 'META-INF/licenses/**', 'META-INF/maven/**', 'META-INF/INDEX.LIST'
     exclude '**/ErrorStrip_*.properties', '**/RSyntaxTextArea_*.properties', '**/RTextArea_*.properties'
     exclude '**/FocusableTip_*.properties', '**/RSyntaxTextArea_License.txt'
-    duplicatesStrategy DuplicatesStrategy.EXCLUDE
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     doFirst {
         // Create SPI directory
         tmpSpiDir.deleteDir()
@@ -103,53 +133,67 @@ jar {
 }
 
 // Minify JAR file //
-task proguard(type: proguard.gradle.ProGuardTask, dependsOn: 'jar') {
+tasks.register('proguard', proguard.gradle.ProGuardTask) {
+    dependsOn tasks.named('jar')
+
     configuration 'src/proguard/resources/proguard.config.txt'
-    injars jar.archivePath
-    outjars 'build/libs/' + project.name + '-' + project.version + '-min.jar'
-    libraryjars System.getProperty('java.home') + '/lib/rt.jar'
-    libraryjars System.getProperty('java.home') + '/jmods/'
+    injars tasks.named('jar').get().archiveFile.get().asFile
+    outjars minJar.get().asFile
+    // Since JDK 9 the runtime class library is stored in $JAVA_HOME/jmods (rt.jar no longer exists)
+    libraryjars System.getProperty('java.home') + '/jmods'
 }
 
 // Java executable wrapper for Windows //
 launch4j {
-    createExe.dependsOn 'proguard'
-
-    version = textVersion = project.version
-    fileDescription = productName = 'JD-GUI'
-    errTitle 'JD-GUI Windows Wrapper'
-    copyright 'JD-GUI (C) 2008-2019 Emmanuel Dupuy'
-    icon projectDir.path + '/src/launch4j/resources/images/jd-gui.ico'
-    jar projectDir.path + '/' + proguard.outJarFiles[0]
+    version = project.version
+    textVersion = project.version
+    fileDescription = 'JD-GUI'
+    productName = 'JD-GUI'
+    errTitle = 'JD-GUI Windows Wrapper'
+    copyright = 'JD-GUI (C) 2008-2019 Emmanuel Dupuy'
+    icon = projectDir.path + '/src/launch4j/resources/images/jd-gui.ico'
+    jarFiles = files(minJar)
     bundledJrePath = '%JAVA_HOME%'
+    // The byte code of JD-GUI targets 'javaVersion', so the wrapper must not require more
+    // (the plugin would otherwise use the JDK which builds it, for instance 21)
+    jreMinVersion = rootProject.ext.jreMinVersion
+}
+
+tasks.named('createExe') {
+    dependsOn 'proguard'
 }
 
 // Packages for Linux //
-ospackage {
-    buildDeb.dependsOn 'proguard'
-    buildRpm.dependsOn 'proguard'
+if (linuxPackaging) {
+    ospackage {
+        license = file('LICENSE')
+        maintainer 'Emmanuel Dupuy <emmanue1@users.noreply.github.com>'
+        os LINUX
+        packageDescription 'JD-GUI, a standalone graphical utility that displays Java sources from CLASS files'
+        packageGroup 'java'
+        packageName project.name
+        release '0'
+        summary 'A Java Decompiler'
+        url 'https://github.com/java-decompiler/jd-gui'
 
-    license = file('LICENSE')
-    maintainer 'Emmanuel Dupuy <emmanue1@users.noreply.github.com>'
-    os LINUX
-    packageDescription 'JD-GUI, a standalone graphical utility that displays Java sources from CLASS files'
-    packageGroup 'java'
-    packageName project.name
-    release '0'
-    summary 'A Java Decompiler'
-    url 'https://github.com/java-decompiler/jd-gui'
+        into '/opt/' + project.name
+        from (minJar.get().asFile) {
+            fileMode 0755
+        }
+        from ('src/linux/resources/') {
+            fileMode 0755
+        }
+        from 'LICENSE', 'NOTICE', 'README.md'
 
-    into '/opt/' + project.name
-    from (proguard.outJarFiles[0]) {
-        fileMode 0755
+        postInstall 'cd /opt/' + project.name + '; ln -s ./' + minJar.get().asFile.name + ' ./jd-gui.jar; xdg-icon-resource install --size 128 --novendor ./jd_icon_128.png jd-gui; xdg-desktop-menu install ./*.desktop'
+        preUninstall 'cd /opt/' + project.name + '; rm -f ./jd-gui.jar; rm -fr ./ext; xdg-desktop-menu uninstall ./*.desktop'
     }
-    from ('src/linux/resources/') {
-        fileMode 0755
-    }
-    from 'LICENSE', 'NOTICE', 'README.md'
 
-    postInstall 'cd /opt/' + project.name + '; ln -s ./' + file(proguard.outJarFiles[0]).name + ' ./jd-gui.jar; xdg-icon-resource install --size 128 --novendor ./jd_icon_128.png jd-gui; xdg-desktop-menu install ./*.desktop'
-    preUninstall 'cd /opt/' + project.name + '; rm -f ./jd-gui.jar; rm -fr ./ext; xdg-desktop-menu uninstall ./*.desktop'
+    tasks.named('buildDeb') { dependsOn 'proguard' }
+    tasks.named('buildRpm') { dependsOn 'proguard' }
+
+    build.finalizedBy buildDeb
+    build.finalizedBy buildRpm
 }
 
 // Distributions for OSX and Windows //
@@ -159,17 +203,17 @@ distributions {
             from('src/osx/resources') {
                 include 'Info.plist'
                 expand VERSION: project.version,
-                       JAR: file(proguard.outJarFiles[0]).name
+                       JAR: minJar.get().asFile.name
             }
         }
         into('JD-GUI.app/Contents/MacOS') {
             from('src/osx/resources') {
                 include 'universalJavaApplicationStub.sh'
-                fileMode 0755
+                filePermissions { unix('rwxr-xr-x') }
             }
         }
         into('JD-GUI.app/Contents/Resources/Java') {
-            from proguard.outJarFiles[0]
+            from minJar
         }
         from 'LICENSE', 'NOTICE', 'README.md'
     }
@@ -186,6 +230,3 @@ distributions {
     osxDistTar.dependsOn 'proguard'
     osxDistZip.dependsOn 'proguard'
 }
-
-build.finalizedBy buildDeb
-build.finalizedBy buildRpm

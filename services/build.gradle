@@ -1,11 +1,15 @@
 apply plugin: 'java'
 
+// Library versions //
+ext.asmVersion = '9.8'          // ASM 9.8 => class file major version up to 69 (Java 25)
+ext.antlrVersion = '4.13.2'
+
 dependencies {
-    compile 'com.fifesoft:rsyntaxtextarea:3.1.3'
-    compile 'org.ow2.asm:asm:9.2'
-    compile 'org.jd:jd-core:' + parent.jdCoreVersion
-    compile project(':api')
-    testCompile 'junit:junit:4.12'
+    implementation 'com.fifesoft:rsyntaxtextarea:3.1.3'
+    implementation 'org.ow2.asm:asm:' + asmVersion
+    implementation 'org.jd:jd-core:' + parent.jdCoreVersion
+    implementation project(':api')
+    testImplementation 'junit:junit:4.13.2'
 }
 
 version = parent.version
@@ -24,16 +28,20 @@ configurations {
 }
 
 dependencies {
-    compile 'org.antlr:antlr4-runtime:4.9.3'
-    antlr4 'org.antlr:antlr4:4.9.3'
+    implementation 'org.antlr:antlr4-runtime:' + antlrVersion
+    antlr4 'org.antlr:antlr4:' + antlrVersion
 }
 
-task antlr4OutputDir() {
-    mkdir antlr4.destinationDir
+tasks.register('antlr4OutputDir') {
+    def destinationDir = antlr4.destinationDir
+    doLast {
+        mkdir destinationDir
+    }
 }
 
-task antlr4GenerateGrammarSource(dependsOn: antlr4OutputDir, type: JavaExec) {
+tasks.register('antlr4GenerateGrammarSource', JavaExec) {
     description = 'Generates Java sources from ANTLR4 grammars.'
+    dependsOn tasks.named('antlr4OutputDir')
 
     inputs.dir file(antlr4.antlrSource)
     outputs.dir file(antlr4.destinationDir)
@@ -41,27 +49,27 @@ task antlr4GenerateGrammarSource(dependsOn: antlr4OutputDir, type: JavaExec) {
     def grammars = fileTree(antlr4.antlrSource).include('**/*.g4')
     def pkg = antlr4.grammarPackage.replaceAll("\\.", "/")
 
-    main = 'org.antlr.v4.Tool'
+    mainClass = 'org.antlr.v4.Tool'
     classpath = configurations.antlr4
     args = ['-o', "${antlr4.destinationDir}/${pkg}", '-package', antlr4.grammarPackage, grammars.files].flatten()
 }
 
-compileJava {
-    dependsOn antlr4GenerateGrammarSource
+tasks.named('compileJava') {
+    dependsOn tasks.named('antlr4GenerateGrammarSource')
     source antlr4.destinationDir
 }
 
-clean {
+tasks.named('clean') {
     delete 'src-generated'
 }
 
 idea.module {
     sourceDirs += file(antlr4.destinationDir)
 }
-ideaModule.dependsOn antlr4GenerateGrammarSource
+ideaModule.dependsOn tasks.named('antlr4GenerateGrammarSource')
 
 eclipse.classpath.file.withXml { xml ->
     def node = xml.asNode()
     node.appendNode( 'classpathentry', [ kind: 'src', path: antlr4.destinationDir])
 }
-eclipseClasspath.dependsOn antlr4GenerateGrammarSource
+eclipseClasspath.dependsOn tasks.named('antlr4GenerateGrammarSource')

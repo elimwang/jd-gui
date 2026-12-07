@@ -170,7 +170,9 @@ public class GenericContainer implements Container {
             tmpFile.deleteOnExit();
             Files.copy(fsPath, tmpPath);
 
-            FileSystem subFileSystem = FileSystems.newFileSystem(tmpPath, null);
+            // Since Java 13 both newFileSystem(Path, ClassLoader) and newFileSystem(Path, Map) exist:
+            // the cast selects the method which is also available on Java 8
+            FileSystem subFileSystem = FileSystems.newFileSystem(tmpPath, (ClassLoader) null);
 
             if (subFileSystem != null) {
                 Iterator<Path> rootDirectories = subFileSystem.getRootDirectories().iterator();

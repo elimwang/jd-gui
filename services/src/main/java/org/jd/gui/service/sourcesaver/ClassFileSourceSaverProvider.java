@@ -10,10 +10,14 @@ package org.jd.gui.service.sourcesaver;
 import org.jd.core.v1.ClassFileToJavaSourceDecompiler;
 import org.jd.gui.api.API;
 import org.jd.gui.api.model.Container;
+import org.jd.gui.util.classfile.ClassFileMetadata;
+import org.jd.gui.util.classfile.ClassFileVersions;
 import org.jd.gui.util.decompiler.ContainerLoader;
 import org.jd.gui.util.decompiler.LineNumberStringBuilderPrinter;
+import org.jd.gui.util.decompiler.NormalizingLoader;
 import org.jd.gui.util.exception.ExceptionUtil;
 import org.jd.gui.util.io.NewlineOutputStream;
+import org.jd.gui.util.io.StreamUtil;
 
 import java.io.*;
 import java.nio.charset.Charset;
@@ -90,8 +94,11 @@ public class ClassFileSourceSaverProvider extends AbstractSourceSaverProvider {
             assert entryPath.endsWith(".class");
             String entryInternalName = entryPath.substring(0, entryPath.length() - 6); // 6 = ".class".length()
 
+            // Read the features of the class file (records, sealed classes, ...)
+            ClassFileMetadata metadata = readMetadata(entry);
+
             // Decompile class file
-            DECOMPILER.decompile(loader, printer, entryInternalName, configuration);
+            DECOMPILER.decompile(new NormalizingLoader(loader, entryInternalName, metadata), printer, entryInternalName, configuration);
 
             StringBuilder stringBuffer = printer.getStringBuffer();
 
@@ -109,18 +116,24 @@ public class ClassFileSourceSaverProvider extends AbstractSourceSaverProvider {
 
                 if (majorVersion >= 45) {
                     stringBuffer.append("\n * Java compiler version: ");
-
-                    if (majorVersion >= 49) {
-                        stringBuffer.append(majorVersion - (49 - 5));
-                    } else {
-                        stringBuffer.append(majorVersion - (45 - 1));
-                    }
-
+                    stringBuffer.append(ClassFileVersions.toJavaVersion(majorVersion));
                     stringBuffer.append(" (");
                     stringBuffer.append(majorVersion);
                     stringBuffer.append('.');
                     stringBuffer.append(printer.getMinorVersion());
                     stringBuffer.append(')');
+                }
+                // Add the Java features not rendered by JD-Core
+                if ((metadata != null) && !metadata.getFeatureSummary().isEmpty()) {
+                    stringBuffer.append("\n * Class file features:    ");
+                    stringBuffer.append(metadata.getFeatureSummary());
+                }
+                if ((metadata != null) && !metadata.getGeneratedMembers().isEmpty()) {
+                    stringBuffer.append("\n * Omitted members:        ");
+                    stringBuffer.append(String.join(", ", metadata.getGeneratedMembers()));
+                }
+                if ((metadata != null) && metadata.usesSwitchBootstraps()) {
+                    stringBuffer.append("\n * Note:                  a 'switch' branch with a guarded pattern ('when') is displayed as byte code");
                 }
                 // Add JD-Core version
                 stringBuffer.append("\n * JD-Core Version:       ");
@@ -147,5 +160,19 @@ public class ClassFileSourceSaverProvider extends AbstractSourceSaverProvider {
     protected static boolean getPreferenceValue(Map<String, String> preferences, String key, boolean defaultValue) {
         String v = preferences.get(key);
         return (v == null) ? defaultValue : Boolean.valueOf(v);
+    }
+
+    /**
+     * Reads the features of the class file that JD-Core cannot render (records, sealed classes).
+     *
+     * @return the metadata, or {@code null} if the class file cannot be parsed
+     */
+    protected static ClassFileMetadata readMetadata(Container.Entry entry) {
+        try (InputStream is = entry.getInputStream()) {
+            return ClassFileMetadata.read(StreamUtil.readAllBytes(is), true);
+        } catch (Throwable t) {
+            assert ExceptionUtil.printStackTrace(t);
+            return null;
+        }
     }
 }
